@@ -1,0 +1,1462 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D 화학 반응 시뮬레이터 (v1: A+B / v2: H₂ + O₂ → H₂O + O)</title>
+    <!-- Google Fonts & Chart.js -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=Outfit:wght@300;400;600;800&family=Noto+Serif+KR:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- Header Section -->
+    <header>
+        <h1>Interactive 2D Chemical Simulation</h1>
+        <p>밀폐된 용기 안에서 기체의 충돌과 결합을 다루는 반응 분석 시뮬레이션입니다. (격자선 제외)</p>
+    </header>
+
+    <!-- Permission Banner (Requests notification/audio on launch) -->
+    <div id="permBanner" class="permission-banner">
+        <div class="permission-text">
+            <strong>알림 및 효과음 설정</strong><br>
+            원활한 소리 출력(띵띵) 및 시스템 푸시 알림 수신을 원하시면 브라우저 승인이 필요합니다.
+        </div>
+        <button class="permission-btn" onclick="initSystemPermissions()">권한 허용 & 활성화</button>
+    </div>
+
+    <!-- Main Dashboard -->
+    <div class="dashboard">
+        <!-- Left Pane: Simulation Container -->
+        <div class="card simulation-container">
+            <h2 style="font-size: 1.2rem; align-self: flex-start; font-weight: 700;">시뮬레이션 용기</h2>
+            
+            <div class="canvas-wrapper">
+                <canvas id="simCanvas" width="600" height="500"></canvas>
+            </div>
+
+            <!-- Recording and Controls -->
+            <div class="control-row">
+                <button class="btn btn-primary" id="recordBtn" onclick="toggleRecording()">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
+                    화면 녹화 시작
+                </button>
+                <div class="recording-status" id="recStatus">
+                    <span class="red-dot"></span>
+                    <span id="recText">대기 중</span>
+                </div>
+            </div>
+
+            <div class="control-row">
+                <button class="btn" onclick="togglePlayPause()" id="playPauseBtn">일시정지</button>
+                <button class="btn btn-danger" onclick="resetSimulation()">시뮬레이션 초기화</button>
+            </div>
+        </div>
+
+        <!-- Right Pane: Control Panel & Graphics -->
+        <div class="card controls-card">
+            
+            <!-- Version Switching Tabs -->
+            <div class="version-tabs">
+                <button class="tab-btn active" id="tabV1" onclick="switchVersion('v1')">v1 (A + B → AB)</button>
+                <button class="tab-btn" id="tabV2" onclick="switchVersion('v2')">v2 (H₂ + O₂ → H₂O + O)</button>
+            </div>
+
+            <!-- Parameters Adjustments -->
+            <div class="slider-group">
+                <div class="slider-header">
+                    <span class="label-cyan" id="slider1Label">입자 A (초기 개수)</span>
+                    <span id="count1Val">5</span>
+                </div>
+                <input type="range" id="initA" min="1" max="20" value="5" oninput="updateCountText()">
+            </div>
+
+            <div class="slider-group">
+                <div class="slider-header">
+                    <span class="label-pink" id="slider2Label">입자 B (초기 개수)</span>
+                    <span id="count2Val">5</span>
+                </div>
+                <input type="range" id="initB" min="1" max="20" value="5" oninput="updateCountText()">
+            </div>
+
+            <div class="slider-group">
+                <div class="slider-header">
+                    <span>온도 / 속도 지수</span>
+                    <span id="tempVal">4</span>
+                </div>
+                <input type="range" id="speedFactor" min="1" max="10" value="4" step="0.5" oninput="updateSpeedFactor()">
+            </div>
+
+            <div class="slider-group">
+                <div class="slider-header">
+                    <span>효과음 볼륨 (띵띵)</span>
+                    <span id="volVal">50%</span>
+                </div>
+                <input type="range" id="volume" min="0" max="1" value="0.5" step="0.05" oninput="updateVolumeText()">
+            </div>
+
+            <div style="display: flex; gap: 20px; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 16px; flex-wrap: wrap;">
+                <label class="checkbox-group">
+                    <input type="checkbox" id="systemNotif" checked>
+                    <span>시스템 푸시 알림 수신</span>
+                </label>
+                <label class="checkbox-group">
+                    <input type="checkbox" id="soundBounce">
+                    <span>탄성 충돌 시 가벼운 효과음</span>
+                </label>
+            </div>
+
+            <!-- Chart Plot -->
+            <div style="border-top: 1px solid rgba(255,255,255,0.06); padding-top: 16px;">
+                <h3 style="font-size: 1rem; font-weight: 600; margin-bottom: 12px; color: var(--text-color);">실시간 반응 분석 (Matplotlib 스타일)</h3>
+                
+                <div class="chart-wrapper">
+                    <canvas id="kineticsChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Graph Actions -->
+            <div class="plot-download-options">
+                <button class="btn" onclick="exportChartPNG(false)">일반화질 PNG 다운</button>
+                <button class="btn btn-primary" onclick="exportChartPNG(true)">고화질 (1080p) PNG 다운</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Draggable Floating Beaker (Only visible in v2, coordinates persisted) -->
+    <div class="card floating-panel beaker-card" id="beakerCard">
+        <div class="drag-header" id="beakerDragHeader">
+            <span style="font-size:0.8rem; font-weight:700; color:rgba(255,255,255,0.5);">Draggable Beaker</span>
+            <div class="drag-handle-dots"><span></span><span></span><span></span></div>
+        </div>
+        <h3 style="font-size: 1rem; font-weight: 700; color: #a020f0; display:flex; align-items:center; gap:6px; margin-top: -4px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12M6 3v17a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3M6 10h12M6 15h12"/></svg>
+            실시간 비커 수위
+        </h3>
+        <div class="beaker-container">
+            <!-- Beaker Silhouette -->
+            <div class="beaker">
+                <!-- Fluid layer with wave -->
+                <div class="water-container">
+                    <div class="water" id="waterLiquid">
+                        <div class="wave-wrapper">
+                            <svg class="wave-svg" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 24 150 28" preserveAspectRatio="none" shape-rendering="auto">
+                                <defs>
+                                    <path id="gentle-wave" d="M-160 44c30 0 58-18 88-18s58 18 88 18 58-18 88-18 58 18 88 18v44h-352z" />
+                                </defs>
+                                <g class="parallax">
+                                    <use xlink:href="#gentle-wave" x="48" y="0" fill="rgba(0, 112, 243, 0.3)" />
+                                    <use xlink:href="#gentle-wave" x="48" y="3" fill="rgba(160, 32, 240, 0.3)" />
+                                    <use xlink:href="#gentle-wave" x="48" y="5" fill="rgba(255, 255, 255, 0.2)" />
+                                    <use xlink:href="#gentle-wave" x="48" y="7" fill="rgba(0, 112, 243, 0.9)" />
+                                </g>
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+                <!-- Beaker markings -->
+                <div class="markings">
+                    <div class="mark">100%</div>
+                    <div class="mark">75%</div>
+                    <div class="mark">50%</div>
+                    <div class="mark">25%</div>
+                </div>
+            </div>
+            <div class="beaker-stats">
+                <div class="stat-number" id="waterCount">0개</div>
+                <div class="stat-label">H₂O 생성됨</div>
+                <div class="stat-progress" id="waterPercent">0% 완료</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Draggable Floating Notification Log Center -->
+    <div class="card floating-panel log-card" id="logCard">
+        <div class="drag-header" id="logDragHeader">
+            <span style="font-size:0.8rem; font-weight:700; color:rgba(255,255,255,0.5);">Draggable Log Center</span>
+            <div class="drag-handle-dots"><span></span><span></span><span></span></div>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 8px; margin-top:-4px;">
+            <h3 style="font-size: 1rem; font-weight: 700; color: var(--accent-cyan); display: flex; align-items: center; gap: 6px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9M5 19l14-14M5 12h9M5 5h9"/></svg>
+                알림 로그 센터
+            </h3>
+            <button class="btn" style="padding: 4px 8px; font-size: 0.7rem; border-radius: 6px;" onclick="clearLogs()">비우기</button>
+        </div>
+        <div class="log-list" id="logList">
+            <div class="log-placeholder">반응 이벤트 로그가 여기에 출력됩니다.</div>
+        </div>
+    </div>
+
+    <!-- Floating Toggle Button for Log Card at bottom-left corner -->
+    <button class="log-toggle-btn" id="logToggleBtn" onclick="toggleLogPanel()">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+    </button>
+
+    <!-- Notification Toast Container -->
+    <div id="toast-container"></div>
+
+    <script>
+        // --- Web Audio Context & Sounds ---
+        let audioCtx = null;
+        
+        function initSystemPermissions() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+            
+            if ("Notification" in window) {
+                Notification.requestPermission().then(permission => {
+                    if (permission === 'granted') {
+                        showToast("알림 설정 완료", "기기 알림 기능이 승인되었습니다.", "success");
+                    }
+                });
+            }
+            
+            document.getElementById('permBanner').style.display = 'none';
+        }
+
+        // Web Audio synthesized chime (AB or H2O merge alert)
+        function playChime() {
+            if (!audioCtx) return;
+            const volumeVal = parseFloat(document.getElementById('volume').value);
+            if (volumeVal === 0) return;
+
+            const now = audioCtx.currentTime;
+            
+            // Tone 1: High crisp ding
+            const osc1 = audioCtx.createOscillator();
+            const gain1 = audioCtx.createGain();
+            osc1.type = 'sine';
+            osc1.frequency.setValueAtTime(987.77, now); // B5
+            gain1.gain.setValueAtTime(volumeVal * 0.15, now);
+            gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+            osc1.connect(gain1);
+            gain1.connect(audioCtx.destination);
+            osc1.start(now);
+            osc1.stop(now + 0.18);
+
+            // Tone 2: A perfect fifth higher, delayed
+            const osc2 = audioCtx.createOscillator();
+            const gain2 = audioCtx.createGain();
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(1479.98, now + 0.07); // F#6
+            gain2.gain.setValueAtTime(0, now);
+            gain2.gain.setValueAtTime(volumeVal * 0.2, now + 0.07);
+            gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+            osc2.connect(gain2);
+            gain2.connect(audioCtx.destination);
+            osc2.start(now + 0.07);
+            osc2.stop(now + 0.35);
+        }
+
+        // Tick sound for simple bounces
+        function playTick() {
+            if (!audioCtx || !document.getElementById('soundBounce').checked) return;
+            const volumeVal = parseFloat(document.getElementById('volume').value);
+            if (volumeVal === 0) return;
+
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(250, now);
+            gain.gain.setValueAtTime(volumeVal * 0.05, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.04);
+        }
+
+        // --- Toast & Log Center System ---
+        function showToast(title, body) {
+            const container = document.getElementById('toast-container');
+            
+            // Search for existing toast with same title to group and highlight
+            const existingToasts = container.getElementsByClassName('toast');
+            let matchedToast = null;
+            for (let t of existingToasts) {
+                const tTitle = t.querySelector('.toast-title').textContent.trim();
+                if (tTitle.includes(title)) {
+                    matchedToast = t;
+                    break;
+                }
+            }
+
+            if (matchedToast) {
+                // Increment counter badge
+                let badge = matchedToast.querySelector('.toast-badge');
+                let count = 2;
+                if (badge) {
+                    count = parseInt(badge.getAttribute('data-count')) + 1;
+                    badge.setAttribute('data-count', count);
+                    badge.textContent = `x${count}`;
+                } else {
+                    badge = document.createElement('span');
+                    badge.className = 'toast-badge';
+                    badge.setAttribute('data-count', count);
+                    badge.textContent = `x${count}`;
+                    matchedToast.querySelector('.toast-title').appendChild(badge);
+                }
+
+                // Apply Spotlight spotlight flash animation
+                matchedToast.classList.remove('spotlight');
+                void matchedToast.offsetWidth; // Force CSS reflow
+                matchedToast.classList.add('spotlight');
+
+                // Reset timeout
+                clearTimeout(matchedToast.timeoutId);
+                matchedToast.timeoutId = setTimeout(() => {
+                    matchedToast.classList.add('fade-out');
+                    setTimeout(() => matchedToast.remove(), 400);
+                }, 3000);
+            } else {
+                // Create new toast
+                const toast = document.createElement('div');
+                toast.className = 'toast';
+                toast.innerHTML = `
+                    <div class="toast-title">
+                        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background-color:#a020f0; margin-right:6px; box-shadow: 0 0 8px #a020f0;"></span>
+                        ${title}
+                    </div>
+                    <div class="toast-body">${body}</div>
+                `;
+                container.appendChild(toast);
+                
+                toast.timeoutId = setTimeout(() => {
+                    toast.classList.add('fade-out');
+                    setTimeout(() => toast.remove(), 400);
+                }, 3000);
+            }
+
+            // Log event to Notification log list
+            addLog(title, body);
+        }
+
+        // Append log item
+        function addLog(title, body) {
+            const logList = document.getElementById('logList');
+            const placeholder = logList.querySelector('.log-placeholder');
+            if (placeholder) {
+                placeholder.remove();
+            }
+
+            const now = new Date();
+            const timeStr = String(now.getHours()).padStart(2, '0') + ':' + 
+                            String(now.getMinutes()).padStart(2, '0') + ':' + 
+                            String(now.getSeconds()).padStart(2, '0');
+
+            const entry = document.createElement('div');
+            entry.className = 'log-entry';
+
+            let formattedBody = body;
+            if (body.includes('→') || body.includes('결합') || body.includes('합성')) {
+                formattedBody = `<span class="log-reaction">${body}</span>`;
+            }
+
+            entry.innerHTML = `
+                <span class="log-time">[${timeStr}]</span>
+                <span class="log-text"><strong>${title}</strong> - ${formattedBody}</span>
+            `;
+            logList.appendChild(entry);
+            
+            // Auto scroll to bottom
+            logList.scrollTop = logList.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById('logList').innerHTML = `
+                <div class="log-placeholder">반응 이벤트 로그가 여기에 출력됩니다.</div>
+            `;
+        }
+
+        function sendSystemNotification(title, message) {
+            if (Notification.permission === 'granted' && document.getElementById('systemNotif').checked) {
+                new Notification(title, {
+                    body: message
+                });
+            }
+        }
+
+        // --- Draggable Interface with Constraints & Persistence ---
+        function makeDraggable(el, storageKey, defaultX, defaultY) {
+            let pos1 = 0, pos2 = 0, pos3 = 0, pos4 = 0;
+            const header = el.querySelector('.drag-header') || el;
+            
+            header.style.cursor = 'move';
+            header.onmousedown = dragMouseDown;
+
+            // Load saved coordinates or assign defaults
+            el.style.position = 'fixed';
+            let savedPos = null;
+            try {
+                const raw = localStorage.getItem(storageKey);
+                if (raw) {
+                    savedPos = JSON.parse(raw);
+                }
+            } catch (e) {
+                console.error("Failed to parse saved position", e);
+            }
+
+            if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
+                el.style.left = savedPos.left + 'px';
+                el.style.top = savedPos.top + 'px';
+            } else {
+                el.style.left = defaultX + 'px';
+                el.style.top = defaultY + 'px';
+            }
+
+            function dragMouseDown(e) {
+                e = e || window.event;
+                if (e.target.tagName === 'BUTTON' || e.target.tagName === 'INPUT') return;
+                
+                e.preventDefault();
+                pos3 = e.clientX;
+                pos4 = e.clientY;
+                document.onmouseup = closeDragElement;
+                document.onmousemove = elementDrag;
+            }
+
+            function elementDrag(e) {
+                e = e || window.event;
+                e.preventDefault();
+                pos1 = pos3 - e.clientX;
+                pos2 = pos4 - e.clientY;
+                pos3 = e.clientX;
+                pos4 = e.clientY;
+                
+                const rect = el.getBoundingClientRect();
+                let newTop = rect.top - pos2;
+                let newLeft = rect.left - pos1;
+                
+                // Keep inside screen viewport boundaries
+                newTop = Math.max(0, Math.min(newTop, window.innerHeight - rect.height));
+                newLeft = Math.max(0, Math.min(newLeft, window.innerWidth - rect.width));
+
+                el.style.top = newTop + "px";
+                el.style.left = newLeft + "px";
+            }
+
+            function closeDragElement() {
+                document.onmouseup = null;
+                document.onmousemove = null;
+                
+                // Caching coordinates to localStorage
+                const rect = el.getBoundingClientRect();
+                const pos = {
+                    left: rect.left,
+                    top: rect.top
+                };
+                localStorage.setItem(storageKey, JSON.stringify(pos));
+            }
+        }
+
+        // Toggle panel opening states
+        function toggleLogPanel() {
+            const panel = document.getElementById('logCard');
+            const isOpen = panel.style.display === 'flex';
+            
+            panel.style.display = isOpen ? 'none' : 'flex';
+            localStorage.setItem('logCenterOpen', !isOpen);
+        }
+
+        // Load persisted Log Panel state
+        function initPanelStates() {
+            const beaker = document.getElementById('beakerCard');
+            const logPanel = document.getElementById('logCard');
+            
+            // Set Beaker visibility based on version
+            beaker.style.display = currentVersion === 'v2' ? 'block' : 'none';
+
+            // Calculate dynamic window-relative default positioning on first load
+            // to avoid overlapping with simulation canvas on smaller screens
+            const defaultBeakerX = window.innerWidth > 1400 ? 50 : window.innerWidth - 320;
+            const defaultBeakerY = 150;
+
+            const defaultLogX = window.innerWidth > 1400 ? 50 : window.innerWidth - 360;
+            const defaultLogY = 420;
+
+            // Drag elements binding
+            makeDraggable(beaker, 'beakerPosition', defaultBeakerX, defaultBeakerY);
+            makeDraggable(logPanel, 'logPosition', defaultLogX, defaultLogY);
+
+            // Log panel open state restore
+            const isOpen = localStorage.getItem('logCenterOpen') !== 'false'; // Default true
+            logPanel.style.display = isOpen ? 'flex' : 'none';
+        }
+
+        // --- Simulation Physics Engine ---
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d');
+
+        let entities = [];
+        let sparks = [];
+        let rings = [];
+        let isPaused = false;
+        let speedMultiplier = 4;
+        let currentVersion = 'v1'; // 'v1' or 'v2'
+
+        // Entity Class (Unified for Single, Diatomic, Triatomic particles)
+        class Entity {
+            constructor(type, x, y, vx, vy, theta = 0, omega = 0) {
+                this.type = type; // 'A', 'B', 'AB' (v1) or 'H2', 'O2', 'H2O', 'O' (v2)
+                this.x = x; 
+                this.y = y; 
+                this.vx = vx;
+                this.vy = vy;
+                this.theta = theta;
+                this.omega = omega;
+                
+                // Set radius, mass, inertia, single-state dynamically
+                if (type === 'A' || type === 'B') {
+                    this.radius = 14;
+                    this.mass = 1;
+                    this.isSingle = true;
+                } else if (type === 'AB') {
+                    this.radius = 14;
+                    this.mass = 2;
+                    this.isSingle = false;
+                    this.I = 2 * Math.pow(14, 2);
+                } 
+                // v2 Single circle representations
+                else if (type === 'H2') {
+                    this.radius = 14;
+                    this.mass = 2;
+                    this.isSingle = true; // Treated as a single body visually
+                } else if (type === 'O2') {
+                    this.radius = 15;
+                    this.mass = 2;
+                    this.isSingle = true;
+                } else if (type === 'H2O') {
+                    this.radius = 16;
+                    this.mass = 3;
+                    this.isSingle = true;
+                } else if (type === 'O') {
+                    this.radius = 12;
+                    this.mass = 1;
+                    this.isSingle = true;
+                }
+            }
+
+            // Return component shapes representing this entity
+            getComponents() {
+                // v1 checks (original double circles linked structure)
+                if (this.type === 'A') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'A', color: '#00f2fe' }];
+                }
+                if (this.type === 'B') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'B', color: '#ff007f' }];
+                }
+                if (this.type === 'AB') {
+                    const dx = this.radius * Math.cos(this.theta);
+                    const dy = this.radius * Math.sin(this.theta);
+                    return [
+                        { x: this.x + dx, y: this.y + dy, r: this.radius, label: 'A', color: '#00f2fe', ox: dx, oy: dy },
+                        { x: this.x - dx, y: this.y - dy, r: this.radius, label: 'B', color: '#ff007f', ox: -dx, oy: -dy }
+                    ];
+                }
+                // v2 checks (Single circles as requested for H2, O2, H2O, O)
+                if (this.type === 'H2') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'H₂', color: '#00f2fe' }];
+                }
+                if (this.type === 'O2') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'O₂', color: '#39ff14' }]; // Green
+                }
+                if (this.type === 'H2O') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'H₂O', color: '#0070f3' }]; // Clean Blue
+                }
+                if (this.type === 'O') {
+                    return [{ x: this.x, y: this.y, r: this.radius, label: 'O', color: '#ff5722' }]; // Orange-red
+                }
+                return [];
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                if (!this.isSingle) {
+                    this.theta += this.omega;
+                    this.omega *= 0.995; // Spin damping
+                }
+
+                // Wall Collisions
+                const comps = this.getComponents();
+                let wallHit = false;
+
+                for (const c of comps) {
+                    if (c.x - c.r < 0) {
+                        this.x += (c.r - c.x);
+                        this.vx = Math.abs(this.vx);
+                        if (!this.isSingle) {
+                            this.omega = -this.omega * 0.8 + (Math.random() - 0.5) * 0.05;
+                        }
+                        wallHit = true;
+                    } else if (c.x + c.r > canvas.width) {
+                        this.x -= (c.x + c.r - canvas.width);
+                        this.vx = -Math.abs(this.vx);
+                        if (!this.isSingle) {
+                            this.omega = -this.omega * 0.8 + (Math.random() - 0.5) * 0.05;
+                        }
+                        wallHit = true;
+                    }
+
+                    if (c.y - c.r < 0) {
+                        this.y += (c.r - c.y);
+                        this.vy = Math.abs(this.vy);
+                        if (!this.isSingle) {
+                            this.omega = -this.omega * 0.8 + (Math.random() - 0.5) * 0.05;
+                        }
+                        wallHit = true;
+                    } else if (c.y + c.r > canvas.height) {
+                        this.y -= (c.y + c.r - canvas.height);
+                        this.vy = -Math.abs(this.vy);
+                        if (!this.isSingle) {
+                            this.omega = -this.omega * 0.8 + (Math.random() - 0.5) * 0.05;
+                        }
+                        wallHit = true;
+                    }
+                }
+                
+                if (wallHit) {
+                    playTick();
+                }
+            }
+
+            draw(ctx) {
+                const comps = this.getComponents();
+                ctx.save();
+
+                // Draw bond line (only for v1 AB diatomic linked circles)
+                if (this.type === 'AB') {
+                    ctx.beginPath();
+                    ctx.moveTo(comps[0].x, comps[0].y);
+                    ctx.lineTo(comps[1].x, comps[1].y);
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 6;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = '#ffffff';
+                    ctx.stroke();
+
+                    ctx.strokeStyle = '#a020f0';
+                    ctx.lineWidth = 3;
+                    ctx.stroke();
+                }
+
+                // Draw component circles
+                for (const c of comps) {
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+                    ctx.fillStyle = c.color;
+                    ctx.shadowBlur = 12;
+                    ctx.shadowColor = c.color;
+                    ctx.fill();
+
+                    // Inner shine reflection
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, c.r * 0.7, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+                    ctx.fill();
+
+                    // Text labels
+                    ctx.fillStyle = '#000000';
+                    ctx.font = 'bold ' + Math.round(c.r * 0.8) + 'px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(c.label, c.x, c.y);
+                }
+
+                // Labeled floating overlay tags (only for v1 AB diatomic)
+                if (this.type === 'AB') {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y - 20, 11, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+                    ctx.strokeStyle = '#a020f0';
+                    ctx.lineWidth = 1;
+                    ctx.fill();
+                    ctx.stroke();
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.font = 'bold 9px sans-serif';
+                    ctx.fillText('AB', this.x, this.y - 20);
+                }
+
+                ctx.restore();
+            }
+        }
+
+        // --- Sparks and rings ---
+        // (Re-declared classes from earlier code blocks)
+        class SparkClass {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.vx = (Math.random() - 0.5) * 8;
+                this.vy = (Math.random() - 0.5) * 8;
+                this.alpha = 1.0;
+                this.decay = 0.03 + Math.random() * 0.03;
+                this.radius = 2 + Math.random() * 3;
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= this.decay;
+            }
+            draw(ctx) {
+                if (this.alpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 8;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        class RingClass {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = 1;
+                this.maxRadius = 40;
+                this.speed = 3;
+                this.alpha = 1.0;
+            }
+            update() {
+                this.radius += this.speed;
+                this.alpha = Math.max(0, 1 - this.radius / this.maxRadius);
+            }
+            draw(ctx) {
+                if (this.alpha <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 3;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // Spawns visuals (overrides)
+        function spawnVisualCollision(x, y, color) {
+            rings.push(new RingClass(x, y, color));
+            for (let i = 0; i < 8; i++) {
+                sparks.push(new SparkClass(x, y, color));
+            }
+        }
+
+        // Check if a newly spawned particle overlaps with existing ones
+        function isOverlapping(x, y, type, theta, existing) {
+            let radius = 14;
+            if (type === 'O2') radius = 15;
+            else if (type === 'H2O') radius = 16;
+            else if (type === 'O') radius = 12;
+            else if (type === 'A' || type === 'B') radius = 14;
+            else if (type === 'AB') radius = 14;
+            
+            let newComps = [];
+            if (type === 'AB') {
+                const dx = radius * Math.cos(theta);
+                const dy = radius * Math.sin(theta);
+                newComps.push({ x: x + dx, y: y + dy, r: radius });
+                newComps.push({ x: x - dx, y: y - dy, r: radius });
+            } else {
+                newComps.push({ x: x, y: y, r: radius });
+            }
+
+            for (const other of existing) {
+                const otherComps = other.getComponents();
+                for (const c1 of newComps) {
+                    for (const c2 of otherComps) {
+                        const dist = Math.hypot(c2.x - c1.x, c2.y - c1.y);
+                        if (dist < c1.r + c2.r + 5) { // 5px padding
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Spawning logic
+        function spawnParticles() {
+            entities = [];
+            sparks = [];
+            rings = [];
+            
+            const countA = parseInt(document.getElementById('initA').value);
+            const countB = parseInt(document.getElementById('initB').value);
+            const maxAttempts = 300;
+
+            const type1 = currentVersion === 'v1' ? 'A' : 'H2';
+            const type2 = currentVersion === 'v1' ? 'B' : 'O2'; // O2 starts diatomic in mass/size
+
+            // Spawn H2 / A
+            for (let i = 0; i < countA; i++) {
+                let attempts = 0;
+                let x, y;
+                do {
+                    x = 30 + Math.random() * (canvas.width - 60);
+                    y = 30 + Math.random() * (canvas.height - 60);
+                    attempts++;
+                } while (isOverlapping(x, y, type1, 0, entities) && attempts < maxAttempts);
+
+                const angle = Math.random() * Math.PI * 2;
+                const vx = Math.cos(angle) * speedMultiplier;
+                const vy = Math.sin(angle) * speedMultiplier;
+                entities.push(new Entity(type1, x, y, vx, vy, 0, 0));
+            }
+
+            // Spawn O2 / B
+            for (let i = 0; i < countB; i++) {
+                let attempts = 0;
+                let x, y;
+                do {
+                    x = 30 + Math.random() * (canvas.width - 60);
+                    y = 30 + Math.random() * (canvas.height - 60);
+                    attempts++;
+                } while (isOverlapping(x, y, type2, 0, entities) && attempts < maxAttempts);
+
+                const angle = Math.random() * Math.PI * 2;
+                const vx = Math.cos(angle) * speedMultiplier;
+                const vy = Math.sin(angle) * speedMultiplier;
+                entities.push(new Entity(type2, x, y, vx, vy, 0, 0));
+            }
+
+            // Explicitly force beaker rendering updates on reset/init
+            if (currentVersion === 'v2') {
+                updateBeakerUI();
+            }
+        }
+
+        // Unified collision reactions
+        function handleCollisions() {
+            for (let i = 0; i < entities.length; i++) {
+                for (let j = i + 1; j < entities.length; j++) {
+                    const e1 = entities[i];
+                    const e2 = entities[j];
+
+                    // --- Reaction check v1: A + B -> AB ---
+                    if (currentVersion === 'v1' && ((e1.type === 'A' && e2.type === 'B') || (e1.type === 'B' && e2.type === 'A'))) {
+                        const pA = e1.type === 'A' ? e1 : e2;
+                        const pB = e1.type === 'B' ? e1 : e2;
+                        const dist = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+                        
+                        if (dist < pA.radius + pB.radius) {
+                            entities.splice(entities.indexOf(pA), 1);
+                            entities.splice(entities.indexOf(pB), 1);
+
+                            const mx = (pA.x + pB.x) / 2;
+                            const my = (pA.y + pB.y) / 2;
+                            const mvx = (pA.vx + pB.vx) / 2;
+                            const mvy = (pA.vy + pB.vy) / 2;
+                            const theta = Math.atan2(pA.y - pB.y, pA.x - pB.x);
+                            
+                            // Spin torque relative velocities
+                            const tx = -(pB.y - pA.y) / dist;
+                            const ty = (pB.x - pA.x) / dist;
+                            const vt = (pA.vx - pB.vx) * tx + (pA.vy - pB.vy) * ty;
+                            const omega = vt / 28;
+
+                            entities.push(new Entity('AB', mx, my, mvx, mvy, theta, omega));
+
+                            playChime();
+                            showToast("화학 반응 결합!", "원자 A와 B가 충돌하여 결합 분자 AB(A+B)를 생성했습니다.");
+                            sendSystemNotification("반응 발생!", "A + B -> AB 분자 합성");
+                            spawnVisualCollision(mx, my, '#c084fc');
+                            i--;
+                            break;
+                        }
+                    }
+
+                    // --- Reaction check v2: H2 + O2 -> H2O + O ---
+                    else if (currentVersion === 'v2' && ((e1.type === 'H2' && e2.type === 'O2') || (e1.type === 'O2' && e2.type === 'H2'))) {
+                        const pH2 = e1.type === 'H2' ? e1 : e2;
+                        const pO2 = e1.type === 'O2' ? e1 : e2;
+                        const dist = Math.hypot(pO2.x - pH2.x, pO2.y - pH2.y);
+
+                        // Direct single circle collision check
+                        if (dist < pH2.radius + pO2.radius) {
+                            entities.splice(entities.indexOf(pH2), 1);
+                            entities.splice(entities.indexOf(pO2), 1);
+
+                            // CM Velocity Calculation (Conserves momentum: H2 mass 2, O2 mass 2)
+                            const vcmx = (2 * pH2.vx + 2 * pO2.vx) / 4;
+                            const vcmy = (2 * pH2.vy + 2 * pO2.vy) / 4;
+
+                            // Spawn locations
+                            const spawnH2O_X = pH2.x;
+                            const spawnH2O_Y = pH2.y;
+                            const spawnO_X = pO2.x;
+                            const spawnO_Y = pO2.y;
+
+                            // Fly apart along normal vector
+                            const nx = (pO2.x - pH2.x) / dist;
+                            const ny = (pO2.y - pH2.y) / dist;
+                            const flySpeed = speedMultiplier; // exothermic acceleration
+
+                            // Velocity equations conserving linear momentum:
+                            // 3 * v_H2O + 1 * v_O = 4 * v_cm
+                            const vH2O_x = vcmx - 0.25 * flySpeed * nx;
+                            const vH2O_y = vcmy - 0.25 * flySpeed * ny;
+                            const vO_x = vcmx + 0.75 * flySpeed * nx;
+                            const vO_y = vcmy + 0.75 * flySpeed * ny;
+
+                            const h2o = new Entity('H2O', spawnH2O_X, spawnH2O_Y, vH2O_x, vH2O_y);
+                            const oAtom = new Entity('O', spawnO_X, spawnO_Y, vO_x, vO_y);
+
+                            entities.push(h2o);
+                            entities.push(oAtom);
+
+                            playChime();
+                            showToast("물 생성!", "수소 분자 H₂와 산소 분자 O₂가 충돌하여 물 분자 H₂O를 합성하고 산소 원자 O를 방출했습니다!");
+                            sendSystemNotification("물 생성!", "H₂ + O₂ -> H₂O + O 화학 결합 완료");
+                            spawnVisualCollision((pH2.x + pO2.x)/2, (pH2.y + pO2.y)/2, '#0070f3');
+                            updateBeakerUI();
+
+                            i--;
+                            break;
+                        }
+                    }
+
+                    // --- Reaction check v2-2: H2 + O -> H2O ---
+                    else if (currentVersion === 'v2' && ((e1.type === 'H2' && e2.type === 'O') || (e1.type === 'O' && e2.type === 'H2'))) {
+                        const pH2 = e1.type === 'H2' ? e1 : e2;
+                        const pO = e1.type === 'O' ? e1 : e2;
+                        const dist = Math.hypot(pO.x - pH2.x, pO.y - pH2.y);
+
+                        if (dist < pH2.radius + pO.radius) {
+                            entities.splice(entities.indexOf(pH2), 1);
+                            entities.splice(entities.indexOf(pO), 1);
+
+                            // Merging math (Inelastic collision: H2 mass 2, O mass 1)
+                            const mx = (pH2.x * 2 + pO.x * 1) / 3;
+                            const my = (pH2.y * 2 + pO.y * 1) / 3;
+                            const mvx = (pH2.vx * 2 + pO.vx * 1) / 3;
+                            const mvy = (pH2.vy * 2 + pO.vy * 1) / 3;
+
+                            const h2o = new Entity('H2O', mx, my, mvx, mvy);
+                            entities.push(h2o);
+
+                            playChime();
+                            showToast("물 생성!", "수소 분자 H₂와 산소 원자 O가 충돌하여 물 분자 H₂O를 결합 생성했습니다!");
+                            sendSystemNotification("물 생성!", "H₂ + O -> H₂O 화학 결합 완료");
+                            spawnVisualCollision(mx, my, '#0070f3');
+                            updateBeakerUI();
+
+                            i--;
+                            break;
+                        }
+                    }
+
+                    // --- General Elastic Collision Check ---
+                    const comps1 = e1.getComponents();
+                    const comps2 = e2.getComponents();
+
+                    let deepestOverlap = 0;
+                    let colPair = null;
+
+                    for (const c1 of comps1) {
+                        for (const c2 of comps2) {
+                            const dist = Math.hypot(c2.x - c1.x, c2.y - c1.y);
+                            const overlap = (c1.r + c2.r) - dist;
+                            if (overlap > deepestOverlap) {
+                                deepestOverlap = overlap;
+                                colPair = { c1, c2, dist };
+                            }
+                        }
+                    }
+
+                    if (colPair) {
+                        const { c1, c2, dist } = colPair;
+                        if (dist === 0) continue;
+                        const nx = (c2.x - c1.x) / dist;
+                        const ny = (c2.y - c1.y) / dist;
+
+                        // Separate overlapping bodies along normal
+                        const totalMass = e1.mass + e2.mass;
+                        e1.x -= nx * deepestOverlap * (e2.mass / totalMass);
+                        e1.y -= ny * deepestOverlap * (e2.mass / totalMass);
+                        e2.x += nx * deepestOverlap * (e1.mass / totalMass);
+                        e2.y += ny * deepestOverlap * (e1.mass / totalMass);
+
+                        // Relative Velocity
+                        const rvx = e2.vx - e1.vx;
+                        const rvy = e2.vy - e1.vy;
+                        const velAlongNormal = rvx * nx + rvy * ny;
+
+                        if (velAlongNormal < 0) {
+                            const impulse = -2.0 * velAlongNormal / (1/e1.mass + 1/e2.mass);
+                            e1.vx -= (impulse / e1.mass) * nx;
+                            e1.vy -= (impulse / e1.mass) * ny;
+                            e2.vx += (impulse / e2.mass) * nx;
+                            e2.vy += (impulse / e2.mass) * ny;
+
+                            // Apply Torque to non-single bodies
+                            if (!e1.isSingle) {
+                                const rx = c1.x - e1.x;
+                                const ry = c1.y - e1.y;
+                                const torque = rx * (-impulse * ny) - ry * (-impulse * nx);
+                                e1.omega += torque / e1.I;
+                                e1.omega = Math.min(Math.max(e1.omega, -0.15), 0.15); // clamp rotation speed
+                            }
+
+                            if (!e2.isSingle) {
+                                const rx = c2.x - e2.x;
+                                const ry = c2.y - e2.y;
+                                const torque = rx * (impulse * ny) - ry * (impulse * nx);
+                                e2.omega += torque / e2.I;
+                                e2.omega = Math.min(Math.max(e2.omega, -0.15), 0.15);
+                            }
+
+                            playTick();
+                            spawnVisualCollision((c1.x + c2.x)/2, (c1.y + c2.y)/2, '#ffffff');
+                        }
+                    }
+                }
+            }
+        }
+
+        // Updates Beaker values
+        function updateBeakerUI() {
+            const countH2O = entities.filter(e => e.type === 'H2O').length;
+            const initAVal = parseInt(document.getElementById('initA').value);
+            const initBVal = parseInt(document.getElementById('initB').value);
+            
+            // Reaction is 2 H2 + O2 -> 2 H2O
+            // Max possible H2O is min(H2_init, 2 * O2_init)
+            const maxWater = Math.min(initAVal, 2 * initBVal);
+
+            const pct = maxWater > 0 ? Math.round((countH2O / maxWater) * 100) : 0;
+
+            document.getElementById('waterCount').textContent = countH2O + '개';
+            document.getElementById('waterLiquid').style.height = pct + '%';
+            document.getElementById('waterPercent').textContent = pct + '% 완료';
+        }
+
+        // Main animation loop
+        function loop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (!isPaused) {
+                entities.forEach(e => e.update());
+                handleCollisions();
+            }
+
+            // Draw all particles/molecules
+            entities.forEach(e => e.draw(ctx));
+
+            // Sparks updates using backwards loop to avoid indexing shift bugs
+            for (let i = sparks.length - 1; i >= 0; i--) {
+                const s = sparks[i];
+                s.update();
+                s.draw(ctx);
+                if (s.alpha <= 0) {
+                    sparks.splice(i, 1);
+                }
+            }
+
+            // Rings updates using backwards loop to avoid indexing shift bugs
+            for (let i = rings.length - 1; i >= 0; i--) {
+                const r = rings[i];
+                r.update();
+                r.draw(ctx);
+                if (r.alpha <= 0) {
+                    rings.splice(i, 1);
+                }
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        // --- Tab Switching & Controls API ---
+        function switchVersion(ver) {
+            if (currentVersion === ver) return;
+            currentVersion = ver;
+
+            // Update Active Tab Button classes
+            document.getElementById('tabV1').classList.toggle('active', ver === 'v1');
+            document.getElementById('tabV2').classList.toggle('active', ver === 'v2');
+
+            // Toggle Beaker Card visibility
+            document.getElementById('beakerCard').style.display = ver === 'v2' ? 'block' : 'none';
+
+            // Change Slider label text
+            if (ver === 'v1') {
+                document.getElementById('slider1Label').textContent = "입자 A (초기 개수)";
+                document.getElementById('slider2Label').textContent = "입자 B (초기 개수)";
+                
+                chart.data.datasets[0].label = 'A (Cyan)';
+                chart.data.datasets[1].label = 'B (Pink)';
+                chart.data.datasets[2].label = 'AB (Purple)';
+                chart.options.plugins.title.text = 'Reaction Kinetics [Concentration dynamics vs Time]';
+            } else {
+                document.getElementById('slider1Label').textContent = "수소 분자 H₂ (초기 개수)";
+                document.getElementById('slider2Label').textContent = "산소 분자 O₂ (초기 개수)";
+                
+                chart.data.datasets[0].label = 'H₂ (Cyan)';
+                chart.data.datasets[1].label = 'O₂ (Green)';
+                chart.data.datasets[2].label = 'H₂O (Blue)';
+                chart.options.plugins.title.text = 'Reaction Kinetics [H₂ + O₂ → H₂O + O]';
+            }
+
+            chart.update();
+            resetSimulation();
+            clearLogs();
+        }
+
+        function updateCountText() {
+            document.getElementById('count1Val').textContent = document.getElementById('initA').value;
+            document.getElementById('count2Val').textContent = document.getElementById('initB').value;
+        }
+
+        function updateSpeedFactor() {
+            const factor = parseFloat(document.getElementById('speedFactor').value);
+            document.getElementById('tempVal').textContent = factor;
+            
+            const ratio = factor / speedMultiplier;
+            entities.forEach(e => {
+                e.vx *= ratio;
+                e.vy *= ratio;
+            });
+            speedMultiplier = factor;
+        }
+
+        function updateVolumeText() {
+            const pct = Math.round(parseFloat(document.getElementById('volume').value) * 100);
+            document.getElementById('volVal').textContent = pct + '%';
+        }
+
+        function togglePlayPause() {
+            isPaused = !isPaused;
+            document.getElementById('playPauseBtn').textContent = isPaused ? "다시 시작" : "일시정지";
+        }
+
+        function resetSimulation() {
+            spawnParticles();
+            resetChart();
+            showToast("초기화 완료", "용기 안의 입자들을 리셋하고 차트 기록을 초기화했습니다.");
+        }
+
+        // --- Kinetics Chart.js Setup ---
+        let chart = null;
+        let timeElapsed = 0;
+        let chartInterval = null;
+
+        function initChart() {
+            const chartCtx = document.getElementById('kineticsChart').getContext('2d');
+            
+            chart = new Chart(chartCtx, {
+                type: 'line',
+                data: {
+                    labels: [0],
+                    datasets: [
+                        {
+                            label: 'A (Cyan)',
+                            data: [0],
+                            borderColor: '#00bcd4',
+                            backgroundColor: 'rgba(0, 188, 212, 0.05)',
+                            borderWidth: 2,
+                            pointStyle: 'circle',
+                            pointRadius: 2,
+                            tension: 0.1
+                        },
+                        {
+                            label: 'B (Pink)',
+                            data: [0],
+                            borderColor: '#e91e63',
+                            backgroundColor: 'rgba(233, 30, 99, 0.05)',
+                            borderWidth: 2,
+                            pointStyle: 'circle',
+                            pointRadius: 2,
+                            tension: 0.1
+                        },
+                        {
+                            label: 'AB (Purple)',
+                            data: [0],
+                            borderColor: '#9c27b0',
+                            backgroundColor: 'rgba(156, 39, 176, 0.05)',
+                            borderWidth: 2.5,
+                            pointStyle: 'circle',
+                            pointRadius: 2,
+                            tension: 0.1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top',
+                            labels: {
+                                color: '#111111',
+                                font: { family: 'Times New Roman', size: 11, weight: 'bold' }
+                            }
+                        },
+                        title: {
+                            display: true,
+                            text: 'Reaction Kinetics [Concentration dynamics vs Time]',
+                            color: '#111111',
+                            font: { family: 'Times New Roman', size: 14, weight: 'bold' }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { color: '#e0e0e0', borderDash: [4, 4] },
+                            ticks: { color: '#000000', font: { family: 'Times New Roman', size: 11 } },
+                            title: { display: true, text: 'Time (seconds)', color: '#000000', font: { family: 'Times New Roman', size: 12, weight: 'bold' } }
+                        },
+                        y: {
+                            grid: { color: '#e0e0e0', borderDash: [4, 4] },
+                            ticks: { color: '#000000', font: { family: 'Times New Roman', size: 11 } },
+                            title: { display: true, text: 'Concentration (counts)', color: '#000000', font: { family: 'Times New Roman', size: 12, weight: 'bold' } },
+                            min: 0,
+                            suggestedMax: 10
+                        }
+                    }
+                }
+            });
+
+            chartInterval = setInterval(updateChartData, 1000);
+        }
+
+        function updateChartData() {
+            if (isPaused) return;
+
+            timeElapsed += 1;
+            
+            let count1 = 0;
+            let count2 = 0;
+            let countMerged = 0;
+
+            entities.forEach(e => {
+                if (e.type === 'A' || e.type === 'H2') count1++;
+                else if (e.type === 'B' || e.type === 'O2') count2++;
+                else if (e.type === 'AB' || e.type === 'H2O') countMerged++;
+            });
+
+            chart.data.labels.push(timeElapsed);
+            chart.data.datasets[0].data.push(count1);
+            chart.data.datasets[1].data.push(count2);
+            chart.data.datasets[2].data.push(countMerged);
+
+            const total = parseInt(document.getElementById('initA').value) + parseInt(document.getElementById('initB').value);
+            chart.options.scales.y.suggestedMax = Math.max(total, 10);
+
+            chart.update('none');
+        }
+
+        function resetChart() {
+            timeElapsed = 0;
+            chart.data.labels = [0];
+            
+            let count1 = 0;
+            let count2 = 0;
+            entities.forEach(e => {
+                if (e.type === 'A' || e.type === 'H2') count1++;
+                else if (e.type === 'B' || e.type === 'O2') count2++;
+            });
+
+            chart.data.datasets[0].data = [count1];
+            chart.data.datasets[1].data = [count2];
+            chart.data.datasets[2].data = [0];
+            chart.update();
+        }
+
+        // Export high resolution png
+        function exportChartPNG(highRes = false) {
+            const originalCanvas = document.getElementById('kineticsChart');
+            const downloadLink = document.createElement('a');
+
+            if (highRes) {
+                const highResCanvas = document.createElement('canvas');
+                highResCanvas.width = 1920;
+                highResCanvas.height = 1080;
+                
+                const hrCtx = highResCanvas.getContext('2d');
+                hrCtx.fillStyle = '#ffffff';
+                hrCtx.fillRect(0, 0, 1920, 1080);
+
+                const tempChart = new Chart(highResCanvas, {
+                    type: 'line',
+                    data: JSON.parse(JSON.stringify(chart.data)), 
+                    options: {
+                        ...chart.options,
+                        responsive: false,
+                        animation: false,
+                        plugins: {
+                            ...chart.options.plugins,
+                            legend: {
+                                labels: {
+                                    color: '#000000',
+                                    font: { family: 'Times New Roman', size: 28, weight: 'bold' }
+                                }
+                            },
+                            title: {
+                                display: true,
+                                text: currentVersion === 'v1' ? 'Reaction Kinetics [Matplotlib Scientific Figure Export]' : 'Reaction Kinetics [H2 + O2 -> H2O + O Scientific Figure Export]',
+                                color: '#000000',
+                                font: { family: 'Times New Roman', size: 36, weight: 'bold' }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                ...chart.options.scales.x,
+                                ticks: { color: '#000000', font: { family: 'Times New Roman', size: 22 } },
+                                title: { display: true, text: 'Time (seconds)', color: '#000000', font: { family: 'Times New Roman', size: 26, weight: 'bold' } }
+                            },
+                            y: {
+                                ...chart.options.scales.y,
+                                ticks: { color: '#000000', font: { family: 'Times New Roman', size: 22 } },
+                                title: { display: true, text: 'Concentration (counts)', color: '#000000', font: { family: 'Times New Roman', size: 26, weight: 'bold' } }
+                            }
+                        }
+                    }
+                });
+
+                setTimeout(() => {
+                    downloadLink.href = highResCanvas.toDataURL('image/png', 1.0);
+                    downloadLink.download = `matplotlib_kinetics_1080p_${Date.now()}.png`;
+                    document.body.appendChild(downloadLink);
+                    downloadLink.click();
+                    document.body.removeChild(downloadLink);
+                    tempChart.destroy();
+                }, 100);
+            } else {
+                const printCanvas = document.createElement('canvas');
+                printCanvas.width = originalCanvas.width;
+                printCanvas.height = originalCanvas.height;
+                const pCtx = printCanvas.getContext('2d');
+                
+                pCtx.fillStyle = '#ffffff';
+                pCtx.fillRect(0, 0, printCanvas.width, printCanvas.height);
+                pCtx.drawImage(originalCanvas, 0, 0);
+
+                downloadLink.href = printCanvas.toDataURL('image/png', 1.0);
+                downloadLink.download = `matplotlib_kinetics_${Date.now()}.png`;
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+            }
+        }
+
+        // --- Canvas Recording Module ---
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let isRecording = false;
+        let recInterval = null;
+        let recTime = 0;
+
+        function toggleRecording() {
+            if (isRecording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        }
+
+        function startRecording() {
+            recordedChunks = [];
+            const stream = canvas.captureStream(60);
+            
+            let options = { mimeType: 'video/webm;codecs=vp9' };
+            if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+                options = { mimeType: 'video/webm;codecs=vp8' };
+            }
+            if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+                options = { mimeType: 'video/webm' };
+            }
+            if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+                options = { mimeType: 'video/mp4' };
+            }
+
+            try {
+                mediaRecorder = new MediaRecorder(stream, options);
+            } catch (e) {
+                console.error("MediaRecorder creation error:", e);
+                showToast("녹화 실패", "해당 브라우저에서 화면 녹화를 지원하지 않습니다.");
+                return;
+            }
+
+            mediaRecorder.ondataavailable = (event) => {
+                if (event.data && event.data.size > 0) {
+                    recordedChunks.push(event.data);
+                }
+            };
+
+            mediaRecorder.onstop = () => {
+                const blob = new Blob(recordedChunks, { type: 'video/mp4' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `particle_simulation_${Date.now()}.mp4`;
+                document.body.appendChild(a);
+                a.click();
+                setTimeout(() => {
+                    document.body.removeChild(a);
+                    window.URL.revokeObjectURL(url);
+                }, 100);
+                showToast("녹화 완료", "비디오 다운로드가 시작되었습니다 (MP4 형식).");
+            };
+
+            isRecording = true;
+            recTime = 0;
+            document.getElementById('recordBtn').innerHTML = `
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="color:#ff3b30;"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                녹화 중단
+            `;
+            document.getElementById('recordBtn').classList.add('btn-danger');
+            document.getElementById('recStatus').classList.add('active');
+            document.getElementById('recText').textContent = "00:00 녹화 중";
+            
+            recInterval = setInterval(() => {
+                recTime++;
+                const mins = String(Math.floor(recTime / 60)).padStart(2, '0');
+                const secs = String(recTime % 60).padStart(2, '0');
+                document.getElementById('recText').textContent = `${mins}:${secs} 녹화 중`;
+            }, 1000);
+
+            mediaRecorder.start();
+        }
+
+        function stopRecording() {
+            if (!isRecording) return;
+            mediaRecorder.stop();
+            isRecording = false;
+            clearInterval(recInterval);
+            
+            document.getElementById('recordBtn').innerHTML = `
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>
+                화면 녹화 시작
+            `;
+            document.getElementById('recordBtn').classList.remove('btn-danger');
+            document.getElementById('recStatus').classList.remove('active');
+            document.getElementById('recText').textContent = "대기 중";
+        }
+
+        // --- Initialize App ---
+        spawnParticles();
+        initChart();
+        initPanelStates(); // Restores drag positions and log center states
+        loop();
+    </script>
+</body>
+</html>
